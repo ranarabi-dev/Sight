@@ -1,0 +1,199 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated UE Township Campus user profile (private PII restricted to owner).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "fullName": { "type": "string", "description": "User full display name (2..80 chars)." },
+        "ueEmail": { "type": "string", "description": "Official @ue.edu.pk university email address." },
+        "rollNumber": { "type": "string", "description": "University roll number (2..30 chars)." },
+        "department": { "type": "string", "description": "UE academic department (2..60 chars)." },
+        "role": { "type": "string", "enum": ["student", "volunteer"], "description": "Campus user role." },
+        "emergencyContact": { "type": "string", "description": "Student emergency contact phone number (required for students, empty for volunteers)." },
+        "emailVerified": { "type": "boolean", "description": "True once 6-digit @ue.edu.pk OTP is verified." },
+        "available": { "type": "boolean", "description": "Volunteer availability status." },
+        "activeSchedule": { "type": "string", "description": "Volunteer daily/weekly active hours summary." },
+        "averageRating": { "type": "number", "description": "Volunteer average rating (0.0..5.0)." },
+        "ratingCount": { "type": "integer", "description": "Total volunteer ratings count." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId",
+        "fullName",
+        "ueEmail",
+        "rollNumber",
+        "department",
+        "role",
+        "emergencyContact",
+        "emailVerified",
+        "available",
+        "activeSchedule",
+        "averageRating",
+        "ratingCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EmailOtp": {
+      "title": "EmailOtp",
+      "description": "Temporary SHA-256 hashed 6-digit email OTP with 10-min expiry and hourly rate limit.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "ueEmail": { "type": "string", "description": "Target @ue.edu.pk email." },
+        "otpHash": { "type": "string", "description": "64-char SHA-256 hex digest of 6-digit OTP." },
+        "attempts": { "type": "integer", "description": "Verification attempts counter (0..3)." },
+        "hourlySendCount": { "type": "integer", "description": "Hourly OTP dispatch counter (1..3)." },
+        "windowStartMs": { "type": "integer", "description": "Rate-limit window start epoch ms." },
+        "expiresAtMs": { "type": "integer", "description": "OTP expiration epoch ms." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId",
+        "ueEmail",
+        "otpHash",
+        "attempts",
+        "hourlySendCount",
+        "windowStartMs",
+        "expiresAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HelpRequest": {
+      "title": "HelpRequest",
+      "description": "Confirmed campus navigation & volunteer escort request (live GPS isolated to active_locations).",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "description": "Requester Firebase Auth UID." },
+        "studentName": { "type": "string", "description": "Requester display name." },
+        "pickupLandmark": { "type": "string", "description": "Confirmed campus pickup landmark." },
+        "pickupLat": { "type": "number", "description": "Student pickup latitude at request time." },
+        "pickupLng": { "type": "number", "description": "Student pickup longitude at request time." },
+        "destination": { "type": "string", "description": "Confirmed campus target destination." },
+        "destLat": { "type": "number", "description": "Destination latitude." },
+        "destLng": { "type": "number", "description": "Destination longitude." },
+        "status": { "type": "string", "enum": ["open", "accepted", "completed", "cancelled"] },
+        "volunteerId": { "type": "string", "description": "Assigned volunteer UID (present once accepted)." },
+        "volunteerName": { "type": "string", "description": "Assigned volunteer display name." },
+        "notes": { "type": "string", "description": "Optional student notes." },
+        "expiresAtMs": { "type": "integer", "description": "20-minute auto-expiration epoch ms." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "studentId",
+        "studentName",
+        "pickupLandmark",
+        "pickupLat",
+        "pickupLng",
+        "destination",
+        "destLat",
+        "destLng",
+        "status",
+        "expiresAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActiveLocation": {
+      "title": "ActiveLocation",
+      "description": "Live GPS tracking document accessible only to paired student & volunteer while status is accepted.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "description": "Matching HelpRequest document ID." },
+        "studentId": { "type": "string", "description": "Student UID." },
+        "volunteerId": { "type": "string", "description": "Volunteer UID." },
+        "status": { "type": "string", "enum": ["accepted", "completed", "cancelled"] },
+        "studentLat": { "type": "number" },
+        "studentLng": { "type": "number" },
+        "volunteerLat": { "type": "number" },
+        "volunteerLng": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "requestId",
+        "studentId",
+        "volunteerId",
+        "status",
+        "studentLat",
+        "studentLng",
+        "volunteerLat",
+        "volunteerLng",
+        "updatedAt"
+      ]
+    },
+    "VolunteerRating": {
+      "title": "VolunteerRating",
+      "description": "4-metric post-help volunteer review submitted by the student after completion.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string" },
+        "studentId": { "type": "string" },
+        "volunteerId": { "type": "string" },
+        "behaviour": { "type": "integer" },
+        "cooperation": { "type": "integer" },
+        "punctuality": { "type": "integer" },
+        "helpfulness": { "type": "integer" },
+        "averageScore": { "type": "number" },
+        "comment": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requestId",
+        "studentId",
+        "volunteerId",
+        "behaviour",
+        "cooperation",
+        "punctuality",
+        "helpfulness",
+        "averageScore",
+        "comment",
+        "createdAt"
+      ]
+    },
+    "AppFeedback": {
+      "title": "AppFeedback",
+      "description": "General project and accessibility feedback from verified UE campus users.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["student", "volunteer"] },
+        "category": { "type": "string", "enum": ["navigation", "volunteer", "accessibility", "general"] },
+        "message": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "category", "message", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles isolated by owner UID."
+    },
+    "/email_otps/{userId}": {
+      "schema": { "$ref": "#/entities/EmailOtp" },
+      "description": "Temporary hashed 6-digit @ue.edu.pk OTP verification state."
+    },
+    "/help_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/HelpRequest" },
+      "description": "Campus volunteer help requests."
+    },
+    "/active_locations/{requestId}": {
+      "schema": { "$ref": "#/entities/ActiveLocation" },
+      "description": "Live student/volunteer coordinates isolated to active accepted missions."
+    },
+    "/ratings/{ratingId}": {
+      "schema": { "$ref": "#/entities/VolunteerRating" },
+      "description": "Post-help 4-metric volunteer ratings keyed by requestId."
+    },
+    "/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/AppFeedback" },
+      "description": "User accessibility and campus navigation feedback."
+    }
+  }
+}

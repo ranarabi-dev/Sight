@@ -1,0 +1,447 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVES ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUeEmail(email) {
+      return email is string &&
+             email.size() >= 12 &&
+             email.size() <= 100 &&
+             email.matches('^[a-zA-Z0-9._%+\\-]+@([a-zA-Z0-9\\-]+\\.)*ue\\.edu\\.pk$');
+    }
+
+    function isVerifiedUeUser() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.emailVerified == true;
+    }
+
+    function isVerifiedVolunteer() {
+      return isVerifiedUeUser() &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'volunteer';
+    }
+
+    function isValidCoord(lat, lng) {
+      return (lat is float || lat is int) &&
+             (lng is float || lng is int) &&
+             lat >= -90.0 && lat <= 90.0 &&
+             lng >= -180.0 && lng <= 180.0;
+    }
+
+    // --- ENTITY VALIDATION HELPERS ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+             isValidUeEmail(data.ueEmail) &&
+             data.rollNumber is string && data.rollNumber.size() == 11 &&
+             data.department is string && data.department.size() >= 2 && data.department.size() <= 60 &&
+             data.role in ['student', 'volunteer'] &&
+             (
+               (!('emergencyContact' in data) && data.role == 'volunteer') ||
+               (
+                 'emergencyContact' in data &&
+                 data.emergencyContact is string &&
+                 (
+                   (data.role == 'student' && data.emergencyContact.size() >= 7 && data.emergencyContact.size() <= 25) ||
+                   (data.role == 'volunteer' && data.emergencyContact.size() <= 25)
+                 )
+               )
+             ) &&
+             data.emailVerified is bool &&
+             data.available is bool &&
+             data.activeSchedule is string && data.activeSchedule.size() <= 120 &&
+             (data.averageRating is float || data.averageRating is int) &&
+             data.averageRating >= 0.0 && data.averageRating <= 5.0 &&
+             data.ratingCount is int && data.ratingCount >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidEmailOtp(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidUeEmail(data.ueEmail) &&
+             data.otpHash is string && data.otpHash.size() == 64 &&
+             data.otpHash.matches('^[a-fA-F0-9]+$') &&
+             data.attempts is int && data.attempts >= 0 && data.attempts <= 3 &&
+             data.hourlySendCount is int && data.hourlySendCount >= 1 && data.hourlySendCount <= 10 &&
+             data.windowStartMs is int && data.windowStartMs > 0 &&
+             data.expiresAtMs is int && data.expiresAtMs > 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidHelpRequest(data) {
+      return data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128 &&
+             data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 80 &&
+             data.pickupLandmark is string && data.pickupLandmark.size() >= 2 && data.pickupLandmark.size() <= 120 &&
+             (
+               (!('pickupLat' in data) && !('pickupLng' in data)) ||
+               ('pickupLat' in data && 'pickupLng' in data && isValidCoord(data.pickupLat, data.pickupLng))
+             ) &&
+             data.destination is string && data.destination.size() >= 2 && data.destination.size() <= 120 &&
+             isValidCoord(data.destLat, data.destLng) &&
+             data.status in ['open', 'accepted', 'completed', 'cancelled'] &&
+             (!('volunteerId' in data) || (data.volunteerId is string && data.volunteerId.size() >= 1 && data.volunteerId.size() <= 128)) &&
+             (!('volunteerName' in data) || (data.volunteerName is string && data.volunteerName.size() >= 2 && data.volunteerName.size() <= 80)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+             data.expiresAtMs is int && data.expiresAtMs > 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidActiveLocation(data) {
+      return data.requestId is string && isValidId(data.requestId) &&
+             data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128 &&
+             data.volunteerId is string && data.volunteerId.size() >= 1 && data.volunteerId.size() <= 128 &&
+             data.status in ['accepted', 'completed', 'cancelled'] &&
+             isValidCoord(data.studentLat, data.studentLng) &&
+             isValidCoord(data.volunteerLat, data.volunteerLng) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRating(data) {
+      return data.requestId is string && isValidId(data.requestId) &&
+             data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128 &&
+             data.volunteerId is string && data.volunteerId.size() >= 1 && data.volunteerId.size() <= 128 &&
+             data.behaviour is int && data.behaviour >= 1 && data.behaviour <= 5 &&
+             data.cooperation is int && data.cooperation >= 1 && data.cooperation <= 5 &&
+             data.punctuality is int && data.punctuality >= 1 && data.punctuality <= 5 &&
+             data.helpfulness is int && data.helpfulness >= 1 && data.helpfulness <= 5 &&
+             (data.averageScore is float || data.averageScore is int) &&
+             data.averageScore >= 1.0 && data.averageScore <= 5.0 &&
+             data.comment is string && data.comment.size() <= 500 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidFeedback(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.role in ['student', 'volunteer'] &&
+             data.category in ['navigation', 'volunteer', 'accessibility', 'general'] &&
+             data.message is string && data.message.size() >= 3 && data.message.size() <= 1000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- 1. USERS (Private PII, Owner-Only) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().emailVerified == false &&
+                       incoming().averageRating == 0.0 &&
+                       incoming().ratingCount == 0 &&
+                       incoming().keys().hasAll([
+                         'userId', 'fullName', 'ueEmail', 'rollNumber', 'department',
+                         'role', 'emergencyContact', 'emailVerified', 'available', 'activeSchedule',
+                         'averageRating', 'ratingCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'fullName', 'ueEmail', 'rollNumber', 'department',
+                         'role', 'emergencyContact', 'emailVerified', 'available', 'activeSchedule',
+                         'averageRating', 'ratingCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().averageRating == existing().averageRating &&
+                       incoming().ratingCount == existing().ratingCount &&
+                       (
+                         // Action: Complete @ue.edu.pk OTP verification (atomic batch deletes email_otps/{userId})
+                         (
+                           existing().emailVerified == false &&
+                           incoming().emailVerified == true &&
+                           incoming().role == existing().role &&
+                           incoming().ueEmail == existing().ueEmail &&
+                           exists(/databases/$(database)/documents/email_otps/$(userId)) &&
+                           !existsAfter(/databases/$(database)/documents/email_otps/$(userId)) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['emailVerified', 'updatedAt'])
+                         ) ||
+                         // Action: Update registration details (including role) before email verification
+                         (
+                           existing().emailVerified == false &&
+                           incoming().emailVerified == false &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'fullName', 'ueEmail', 'rollNumber', 'department', 'role', 'emergencyContact', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action: Update volunteer availability & active schedule after verification
+                         (
+                           existing().emailVerified == true &&
+                           incoming().emailVerified == true &&
+                           incoming().role == existing().role &&
+                           incoming().ueEmail == existing().ueEmail &&
+                           incoming().rollNumber == existing().rollNumber &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'fullName', 'department', 'available', 'activeSchedule', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // --- 2. EMAIL OTPS (Temporary hashed 6-digit verification) ---
+    match /email_otps/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().attempts == 0 &&
+                       incoming().hourlySendCount == 1 &&
+                       incoming().keys().hasAll([
+                         'userId', 'ueEmail', 'otpHash', 'attempts',
+                         'hourlySendCount', 'windowStartMs', 'expiresAtMs', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'ueEmail', 'otpHash', 'attempts',
+                         'hourlySendCount', 'windowStartMs', 'expiresAtMs', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidEmailOtp(incoming());
+
+      allow update: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidEmailOtp(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action: Increment failed verification attempt counter
+                         (
+                           incoming().otpHash == existing().otpHash &&
+                           incoming().ueEmail == existing().ueEmail &&
+                           incoming().hourlySendCount == existing().hourlySendCount &&
+                           incoming().attempts == existing().attempts + 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['attempts', 'updatedAt'])
+                         ) ||
+                         // Action: Resend OTP (up to 3/hour)
+                         (
+                           incoming().attempts == 0 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'ueEmail', 'otpHash', 'attempts', 'hourlySendCount',
+                             'windowStartMs', 'expiresAtMs', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // --- 3. HELP REQUESTS (No live GPS coordinates stored here) ---
+    match /help_requests/{requestId} {
+      allow list: if isSignedIn() && (
+        resource.data.studentId == request.auth.uid ||
+        resource.data.volunteerId == request.auth.uid ||
+        resource.data.status == 'open'
+      );
+
+      allow get: if isValidId(requestId) && isSignedIn() && (
+        resource.data.studentId == request.auth.uid ||
+        resource.data.volunteerId == request.auth.uid ||
+        (resource.data.status == 'open' && isVerifiedUeUser())
+      );
+
+      allow create: if isValidId(requestId) &&
+                       isSignedIn() &&
+                       isValidHelpRequest(incoming()) &&
+                       incoming().studentId == request.auth.uid &&
+                       incoming().status == 'open' &&
+                       !('volunteerId' in incoming()) &&
+                       !('volunteerName' in incoming()) &&
+                       incoming().keys().hasAll([
+                         'studentId', 'studentName', 'pickupLandmark', 'pickupLat', 'pickupLng',
+                         'destination', 'destLat', 'destLng', 'status', 'expiresAtMs', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'studentId', 'studentName', 'pickupLandmark', 'pickupLat', 'pickupLng',
+                         'destination', 'destLat', 'destLng', 'status', 'notes', 'expiresAtMs', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isVerifiedUeUser();
+
+      allow update: if isValidId(requestId) &&
+                       isSignedIn() &&
+                       isValidHelpRequest(incoming()) &&
+                       incoming().studentId == existing().studentId &&
+                       incoming().createdAt == existing().createdAt &&
+                       existing().status in ['open', 'accepted'] &&
+                       isVerifiedUeUser() &&
+                       (
+                         // Action: Volunteer accepts open request
+                         (
+                           existing().status == 'open' &&
+                           incoming().status == 'accepted' &&
+                           incoming().volunteerId == request.auth.uid &&
+                           existing().studentId != request.auth.uid &&
+                           isVerifiedVolunteer() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'volunteerId', 'volunteerName', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action: Student or assigned volunteer marks accepted request completed
+                         (
+                           existing().status == 'accepted' &&
+                           incoming().status == 'completed' &&
+                           (request.auth.uid == existing().volunteerId || request.auth.uid == existing().studentId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         ) ||
+                         // Action: Student or assigned volunteer cancels open/accepted request
+                         (
+                           existing().status in ['open', 'accepted'] &&
+                           incoming().status == 'cancelled' &&
+                           (request.auth.uid == existing().studentId || request.auth.uid == existing().volunteerId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if false;
+    }
+
+    // --- 4. ACTIVE LOCATIONS (Live GPS strictly gated to accepted pairing) ---
+    match /active_locations/{requestId} {
+      allow get: if isValidId(requestId) &&
+                    isSignedIn() &&
+                    (existing().studentId == request.auth.uid || existing().volunteerId == request.auth.uid) &&
+                    existing().status == 'accepted';
+
+      allow list: if isSignedIn() &&
+                     (resource.data.studentId == request.auth.uid || resource.data.volunteerId == request.auth.uid) &&
+                     resource.data.status == 'accepted';
+
+      allow create: if isValidId(requestId) &&
+                       isSignedIn() &&
+                       isValidActiveLocation(incoming()) &&
+                       incoming().requestId == requestId &&
+                       incoming().volunteerId == request.auth.uid &&
+                       incoming().status == 'accepted' &&
+                       incoming().keys().hasAll([
+                         'requestId', 'studentId', 'volunteerId', 'status',
+                         'studentLat', 'studentLng', 'volunteerLat', 'volunteerLng', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'requestId', 'studentId', 'volunteerId', 'status',
+                         'studentLat', 'studentLng', 'volunteerLat', 'volunteerLng', 'updatedAt'
+                       ]) &&
+                       isVerifiedVolunteer() &&
+                       getAfter(/databases/$(database)/documents/help_requests/$(requestId)).data.status == 'accepted' &&
+                       getAfter(/databases/$(database)/documents/help_requests/$(requestId)).data.volunteerId == request.auth.uid &&
+                       getAfter(/databases/$(database)/documents/help_requests/$(requestId)).data.studentId == incoming().studentId;
+
+      allow update: if isValidId(requestId) &&
+                       isSignedIn() &&
+                       isValidActiveLocation(incoming()) &&
+                       existing().status == 'accepted' &&
+                       incoming().requestId == existing().requestId &&
+                       incoming().studentId == existing().studentId &&
+                       incoming().volunteerId == existing().volunteerId &&
+                       (
+                         // Student updates live coordinates while accepted
+                         (
+                           request.auth.uid == existing().studentId &&
+                           incoming().status == 'accepted' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'studentLat', 'studentLng', 'updatedAt'
+                           ])
+                         ) ||
+                         // Volunteer updates live coordinates while accepted
+                         (
+                           request.auth.uid == existing().volunteerId &&
+                           incoming().status == 'accepted' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'volunteerLat', 'volunteerLng', 'updatedAt'
+                           ])
+                         ) ||
+                         // Terminate location sharing immediately when completed or cancelled
+                         (
+                           (request.auth.uid == existing().volunteerId || request.auth.uid == existing().studentId) &&
+                           incoming().status in ['completed', 'cancelled'] &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if false;
+    }
+
+    // --- 5. RATINGS (4-metric post-help volunteer ratings) ---
+    match /ratings/{ratingId} {
+      allow list: if isSignedIn() && (
+        resource.data.studentId == request.auth.uid ||
+        resource.data.volunteerId == request.auth.uid
+      );
+
+      allow get: if isValidId(ratingId) && isSignedIn() && (
+        resource.data.studentId == request.auth.uid ||
+        resource.data.volunteerId == request.auth.uid
+      );
+
+      allow create: if isValidId(ratingId) &&
+                       isSignedIn() &&
+                       isValidRating(incoming()) &&
+                       ratingId == incoming().requestId &&
+                       incoming().studentId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'requestId', 'studentId', 'volunteerId',
+                         'behaviour', 'cooperation', 'punctuality', 'helpfulness',
+                         'averageScore', 'comment', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'requestId', 'studentId', 'volunteerId',
+                         'behaviour', 'cooperation', 'punctuality', 'helpfulness',
+                         'averageScore', 'comment', 'createdAt'
+                       ]) &&
+                       isVerifiedUeUser() &&
+                       exists(/databases/$(database)/documents/help_requests/$(incoming().requestId)) &&
+                       get(/databases/$(database)/documents/help_requests/$(incoming().requestId)).data.studentId == request.auth.uid &&
+                       get(/databases/$(database)/documents/help_requests/$(incoming().requestId)).data.volunteerId == incoming().volunteerId &&
+                       get(/databases/$(database)/documents/help_requests/$(incoming().requestId)).data.status == 'completed';
+
+      allow update, delete: if false;
+    }
+
+    // --- 6. FEEDBACK (Accessibility & campus navigation feedback) ---
+    match /feedback/{feedbackId} {
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get: if isValidId(feedbackId) && isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isValidId(feedbackId) &&
+                       isSignedIn() &&
+                       isValidFeedback(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'role', 'category', 'message', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'role', 'category', 'message', 'createdAt']) &&
+                       isVerifiedUeUser();
+
+      allow update, delete: if false;
+    }
+  }
+}
