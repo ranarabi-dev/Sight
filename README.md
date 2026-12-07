@@ -114,7 +114,3 @@ FIRESTORE_EMULATOR_HOST="127.0.0.1:8085" node --test firestore.test.js
 ```
 
 ---
-
-## Security & Privacy Highlights
-- **Zero hardcoded API keys:** All secrets are injected via `.env` / `BuildConfig` and excluded from Git.
-- **Zero-trust Firestore Rules:** Every read/write verifies authentication, `@ue.edu.pk` OTP verification status, record ownership, and strict same-gender matching (`male` ↔ `male`, `female` ↔ `female`).
